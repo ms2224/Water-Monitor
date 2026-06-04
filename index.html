@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WaterTemp Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f9; text-align: center; margin: 0; padding: 20px; }
+        .container { background: white; max-width: 800px; margin: 0 auto; padding: 30px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); }
+        h1 { color: #1e293b; font-size: 24px; margin-bottom: 5px; }
+        .subtitle { color: #64748b; font-size: 14px; margin-bottom: 20px; }
+
+        .header-panel { display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; flex-wrap: wrap; gap: 15px; }
+        
+        .current-temp-box { background: #f8fafc; border: 1px solid #e2e8f0; padding: 15px 30px; border-radius: 12px; flex-grow: 1; text-align: center; }
+        .current-temp-label { font-size: 12px; color: #64748b; font-weight: bold; }
+        .current-temp-value { font-size: 36px; font-weight: bold; color: #0284c7; }
+        
+        .control-box { background: #fff; border: 1px solid #e2e8f0; padding: 15px; border-radius: 12px; display: flex; flex-direction: column; gap: 10px; }
+        select { padding: 8px 15px; font-size: 16px; border-radius: 8px; border: 1px solid #cbd5e1; cursor: pointer; background: #f8fafc; outline: none; }
+
+        .download-btn { background: #10b981; color: white; border: none; padding: 10px 15px; border-radius: 8px; font-size: 14px; cursor: pointer; font-weight: bold; transition: background 0.2s; display: flex; align-items: center; justify-content: center; gap: 5px;}
+        .download-btn:hover { background: #059669; }
+        .download-btn:active { transform: scale(0.98); }
+        
+        .chart-container { position: relative; width: 100%; height: 400px; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>WaterTemp Monitor</h1>
+        
+        <div class="header-panel">
+            <div class="control-box">
+                <div class="current-temp-label">Range</div>
+                <select id="timeRange" onchange="changeTimeRange()">
+                    <option value="results=60">Latest 60 Records (Approx. 20 mins)</option>
+                    <option value="minutes=60">Last 1 Hour</option>
+                    <option value="days=1" selected>Last 24 Hours</option>
+                    <option value="days=3">Last 3 Days</option>
+                    <option value="days=7">Last 1 Week</option>
+                </select>
+                <button class="download-btn" onclick="downloadCSV()">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    Download CSV
+                </button>
+            </div>
+
+            <div class="current-temp-box">
+                <div class="current-temp-label">Current Temperature</div>
+                <div class="current-temp-value"><span id="latest-temp">--.-</span> <span style="font-size: 20px;">°C</span></div>
+            </div>
+        </div>
+
+        <div class="chart-container">
+            <canvas id="waterChart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const channelID = "3398147"; 
+        
+        let myChart;
+        let autoUpdateTimer;
+        let currentFeeds = [];
+
+        async function fetchThingSpeakData() {
+            const rangeQuery = document.getElementById('timeRange').value;
+            const apiURL = `https://api.thingspeak.com/channels/${channelID}/fields/1.json?api_key=ZINJ2HHZ18DXCS39&${rangeQuery}`;
+            
+            try {
+                const response = await fetch(apiURL);
+                const data = await response.json();
+                return data.feeds;
+            } catch (error) {
+                console.error("Error fetching ThingSpeak data:", error);
+                return [];
+            }
+        }
+
+        async function updateChartData() {
+            const feeds = await fetchThingSpeakData();
+            currentFeeds = feeds;
+            
+            const labels = [];
+            const temperatures = [];
+
+            feeds.forEach(feed => {
+                if (feed.field1 !== null) {
+                    const date = new Date(feed.created_at);
+                    const timeStr = date.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' }) + ' ' + 
+                                    date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+                    
+                    labels.push(timeStr);
+                    temperatures.push(parseFloat(feed.field1));
+                }
+            });
+
+            if (temperatures.length > 0) {
+                const latest = temperatures[temperatures.length - 1];
+                document.getElementById('latest-temp').innerText = latest.toFixed(1);
+            }
+
+            if (myChart) {
+                myChart.data.labels = labels;
+                myChart.data.datasets[0].data = temperatures;
+                myChart.update();
+            } else {
+                const ctx = document.getElementById('waterChart').getContext('2d');
+                myChart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: 'Temperature (°C)',
+                            data: temperatures,
+                            borderColor: '#0284c7',
+                            backgroundColor: 'rgba(2, 132, 199, 0.1)',
+                            borderWidth: 2,
+                            pointRadius: 0,
+                            fill: true,
+                            tension: 0.1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: { grid: { color: '#f1f5f9' }, ticks: { color: '#64748b' } },
+                            x: { grid: { display: false }, ticks: { color: '#64748b', maxTicksLimit: 6 } }
+                        }
+                    }
+                });
+            }
+        }
+
+        function downloadCSV() {
+            if (currentFeeds.length === 0) {
+                alert("No data available.");
+                return;
+            }
+
+            let csvContent = "Record Date,Temperature (°C)\n";
+
+            currentFeeds.forEach(feed => {
+                if (feed.field1 !== null) {
+                    const date = new Date(feed.created_at);
+                    const formattedDate = date.getFullYear() + '/' + 
+                                        ('0' + (date.getMonth() + 1)).slice(-2) + '/' + 
+                                        ('0' + date.getDate()).slice(-2) + ' ' + 
+                                        ('0' + date.getHours()).slice(-2) + ':' + 
+                                        ('0' + date.getMinutes()).slice(-2) + ':' + 
+                                        ('0' + date.getSeconds()).slice(-2);
+                    
+                    csvContent += `${formattedDate},${feed.field1}\n`;
+                }
+            });
+
+            const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
+            const blob = new Blob([bom, csvContent], { type: "text/csv;charset=utf-8;" });
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+
+            const today = new Date();
+            const dateString = today.getFullYear() + ('0' + (today.getMonth() + 1)).slice(-2) + ('0' + today.getDate()).slice(-2);
+            
+            link.setAttribute("href", url);
+            link.setAttribute("download", `water_monitor_${dateString}.csv`);
+            document.body.appendChild(link);
+            link.click();
+
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+
+        function changeTimeRange() {
+            updateChartData();
+        }
+
+        updateChartData();
+        autoUpdateTimer = setInterval(updateChartData, 30000);
+    </script>
+</body>
+</html>
